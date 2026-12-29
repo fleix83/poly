@@ -3,6 +3,7 @@ package ch.weissheimer.poly.data
 import ch.weissheimer.poly.annotation.Annotation
 import ch.weissheimer.poly.annotation.AnnotationColor
 import ch.weissheimer.poly.annotation.AnnotationType
+import ch.weissheimer.poly.annotation.EmbeddedMarking
 import ch.weissheimer.poly.annotation.ReAnchor
 import ch.weissheimer.poly.core.DocumentFormat
 import ch.weissheimer.poly.data.db.AnnotationDao
@@ -133,5 +134,37 @@ class AnnotationRepositoryTest {
         assertEquals(listOf(0.1f, 0.2f, 0.5f, 0.6f), rebound.points)
         assertEquals(3, rebound.pageIndex)
         assertEquals("hash2", rebound.fileHash)
+    }
+
+    private fun stroke(y: Float, color: AnnotationColor = AnnotationColor.YELLOW) = EmbeddedMarking(
+        AnnotationType.FREEHAND, color, pageIndex = 0, points = listOf(0.1f, y, 0.5f, y),
+    )
+
+    @Test
+    fun `embedded markings are imported once and duplicates dropped`() = runBlocking {
+        val repository = AnnotationRepository(FakeAnnotationDao())
+        val embedded = listOf(stroke(0.2f), stroke(0.2005f), stroke(0.4f))
+
+        assertEquals(2, repository.importEmbedded(uri, "hash", embedded, emptyList()).size)
+        val loaded = repository.loadFor(uri, "hash", null).anchored
+        assertEquals(listOf(0.2f, 0.4f), loaded.map { it.points[1] })
+        assertEquals(0, repository.importEmbedded(uri, "hash", embedded, loaded).size)
+    }
+
+    @Test
+    fun `deleted marking does not come back from the file`() = runBlocking {
+        val repository = AnnotationRepository(FakeAnnotationDao())
+        val embedded = listOf(stroke(0.2f))
+        repository.importEmbedded(uri, "hash", embedded, emptyList()).forEach { repository.delete(it.id) }
+
+        val loaded = repository.loadFor(uri, "hash", null).anchored
+        assertTrue(repository.importEmbedded(uri, "hash", embedded, loaded).isEmpty())
+    }
+
+    @Test
+    fun `recolored marking is not imported again in its old color`() = runBlocking {
+        val repository = AnnotationRepository(FakeAnnotationDao())
+        val existing = repository.importEmbedded(uri, "old", listOf(stroke(0.2f, AnnotationColor.RED)), emptyList())
+        assertTrue(repository.importEmbedded(uri, "new", listOf(stroke(0.2f)), existing).isEmpty())
     }
 }

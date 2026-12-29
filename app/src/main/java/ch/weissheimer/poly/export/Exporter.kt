@@ -17,6 +17,7 @@ import io.noties.markwon.ext.strikethrough.StrikethroughPlugin
 import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.linkify.LinkifyPlugin
 import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -53,6 +54,7 @@ object Exporter {
                         target.outputStream().use { out ->
                             PdfAnnotationSaver.save(
                                 context, source, annotations, out, state.pdfPassword,
+                                replaceEmbedded = state.replacesEmbedded(),
                             )
                         }
                     }
@@ -130,14 +132,40 @@ object Exporter {
         val prepared = File.createTempFile("overwrite", ".pdf", context.cacheDir)
         try {
             prepared.outputStream().use { out ->
-                PdfAnnotationSaver.save(context, source, annotations, out, state.pdfPassword)
+                PdfAnnotationSaver.save(
+                    context, source, annotations, out, state.pdfPassword,
+                    replaceEmbedded = state.replacesEmbedded(),
+                )
             }
-            overwriteSafely(prepared, backup = source) {
+            val writtenHash = sha256(prepared)
+            overwriteSafely(prepared, backup = state.pdfLastWritten ?: source) {
                 context.contentResolver.openOutputStream(document.uri, "wt")
             }
+            state.annotations.onWrittenIntoFile(writtenHash)
+            // Backup for the next overwrite; [source] stays the version without
+            // this session's markings, so they are never written twice.
+            state.pdfLastWritten = File(source.parentFile, "$writtenHash.pdf")
+                .takeIf { prepared.renameTo(it) }
+                ?: state.pdfLastWritten
         } finally {
             prepared.delete()
         }
+    }
+
+    /** Before the import finished, embedded markings must not be dropped. */
+    private fun ViewerState.replacesEmbedded() = pdfHasEmbeddedMarkings && annotations.loaded
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /** Local, unmodified copy of the PDF (still encrypted if the original is). */

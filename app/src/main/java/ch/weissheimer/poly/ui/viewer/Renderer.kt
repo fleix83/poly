@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import ch.weissheimer.poly.R
 import ch.weissheimer.poly.annotation.AnnotationSession
 import ch.weissheimer.poly.data.DocumentInfo
+import java.io.File
 
 /** Shared state and callbacks handed to every renderer. */
 class ViewerState(
@@ -48,6 +49,12 @@ class ViewerState(
 
     /** Password the PDF was opened with; saving needs it to keep the protection. */
     var pdfPassword: String? = null
+
+    /** The PDF contains markings Poly wrote earlier; they are in [annotations] once loaded. */
+    var pdfHasEmbeddedMarkings = false
+
+    /** Copy of what "overwrite" last wrote; from then on the document's current content. */
+    var pdfLastWritten: File? = null
 
     /**
      * Set by WebView renderers: returns the current page HTML with highlights

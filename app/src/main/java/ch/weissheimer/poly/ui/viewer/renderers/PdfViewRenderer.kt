@@ -98,6 +98,7 @@ class PdfViewRenderer : DocumentRenderer {
             value = try {
                 store.open(password)
                 state.pdfPassword = password
+                state.pdfHasEmbeddedMarkings = store.embeddedMarkings.isNotEmpty()
                 PdfLoad.Ready(store)
             } catch (e: PdfPasswordRequiredException) {
                 PdfLoad.NeedsPassword(wrongAttempt = false)
@@ -172,7 +173,7 @@ private class PdfStrokePreview(
 @Composable
 private fun PdfPages(store: PdfPageStore, state: ViewerState, modifier: Modifier) {
     val session = state.annotations
-    LaunchedEffect(Unit) { session.load(null) }
+    LaunchedEffect(Unit) { session.load(null, store.embeddedMarkings) }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current

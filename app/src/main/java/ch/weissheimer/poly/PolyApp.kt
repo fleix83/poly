@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import androidx.room.Room
 import ch.weissheimer.poly.data.AnnotationRepository
+import ch.weissheimer.poly.data.EmbeddedImportLog
 import ch.weissheimer.poly.data.FileRepository
 import ch.weissheimer.poly.data.RecentsRepository
 import ch.weissheimer.poly.data.ThumbnailStore
@@ -78,7 +79,9 @@ class AppContainer(context: Context) {
 
     val recentsRepository: RecentsRepository by lazy { RecentsRepository(database.recentFileDao()) }
 
-    val annotationRepository: AnnotationRepository by lazy { AnnotationRepository(database.annotationDao()) }
+    val annotationRepository: AnnotationRepository by lazy {
+        AnnotationRepository(database.annotationDao(), EmbeddedImportLog.Persistent(appContext))
+    }
 
     val thumbnailStore: ThumbnailStore by lazy { ThumbnailStore(appContext) }
 }

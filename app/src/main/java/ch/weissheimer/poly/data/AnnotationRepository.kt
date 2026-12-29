@@ -3,24 +3,75 @@ package ch.weissheimer.poly.data
 import ch.weissheimer.poly.annotation.Annotation
 import ch.weissheimer.poly.annotation.AnnotationColor
 import ch.weissheimer.poly.annotation.AnnotationType
+import ch.weissheimer.poly.annotation.EmbeddedMarking
 import ch.weissheimer.poly.annotation.ReAnchor
 import ch.weissheimer.poly.annotation.TextAnchor
 import ch.weissheimer.poly.core.DocumentFormat
 import ch.weissheimer.poly.data.db.AnnotationDao
 import ch.weissheimer.poly.data.db.AnnotationEntity
+import java.util.UUID
 
 class ReAnchorOutcome(
     val anchored: List<Annotation>,
     val orphanedCount: Int,
 )
 
-class AnnotationRepository(private val dao: AnnotationDao) {
+class AnnotationRepository(
+    private val dao: AnnotationDao,
+    private val importLog: EmbeddedImportLog = EmbeddedImportLog.InMemory(),
+) {
 
     fun observeAnnotatedHashes() = dao.observeAnnotatedHashes()
 
     suspend fun save(annotation: Annotation) = dao.upsert(annotation.toEntity(orphaned = false))
 
     suspend fun delete(id: String) = dao.delete(id)
+
+    /** The file with [fileHash] was written by us from what the database holds. */
+    fun markImported(fileHash: String) = importLog.add(fileHash)
+
+    /**
+     * Takes markings found in the file itself over into the database, once per
+     * file content. Those already [existing] are skipped, as are repetitions
+     * within the file (earlier versions wrote the same marking several times).
+     *
+     * @return the added annotations.
+     */
+    suspend fun importEmbedded(
+        info: DocumentInfo,
+        embedded: List<EmbeddedMarking>,
+        existing: List<Annotation>,
+    ): List<Annotation> = importEmbedded(info.uri.toString(), info.sha256, embedded, existing)
+
+    suspend fun importEmbedded(
+        fileUri: String,
+        fileHash: String,
+        embedded: List<EmbeddedMarking>,
+        existing: List<Annotation>,
+    ): List<Annotation> {
+        if (embedded.isEmpty() || importLog.contains(fileHash)) return emptyList()
+        val added = mutableListOf<Annotation>()
+        val now = System.currentTimeMillis()
+        for (marking in embedded) {
+            if ((existing + added).any { marking.sameShapeAs(it.type, it.pageIndex, it.points) }) continue
+            added += Annotation(
+                id = UUID.randomUUID().toString(),
+                fileHash = fileHash,
+                fileUri = fileUri,
+                format = DocumentFormat.PDF,
+                type = marking.type,
+                color = marking.color,
+                anchor = null,
+                pageIndex = marking.pageIndex,
+                points = marking.points,
+                createdAt = now + added.size, // keeps the stacking order
+                updatedAt = now,
+            )
+        }
+        dao.upsertAll(added.map { it.toEntity(orphaned = false) })
+        importLog.add(fileHash)
+        return added
+    }
 
     suspend fun loadFor(info: DocumentInfo, text: String?): ReAnchorOutcome =
         loadFor(info.uri.toString(), info.sha256, text)

@@ -39,7 +39,11 @@ Markierungen in PDFs sind jetzt Freihand-Striche in Zeilenhöhe (Multiply, Text
 bleibt schwarz) und werden als Ink-Annotation mit eigener Appearance
 gespeichert. Alte Rechtecke werden weiter angezeigt und als Square gespeichert.
 Der Framework-`PdfRenderer` zeichnet Annotationen nicht (geprüft auf API 34):
-In der gespeicherten Datei sind sie in anderen Viewern sichtbar, in Poly nicht.
+Poly liest seine eigenen Annotationen deshalb beim Öffnen aus der Datei
+(`PdfEmbeddedMarkings`, Schlüssel `/PolyMarker`), übernimmt sie einmalig in die
+Datenbank und zeichnet sie selbst; beim Speichern werden sie ersetzt statt
+ergänzt. Annotationen anderer Apps bleiben erhalten, werden aber auf solchen
+Geräten nicht angezeigt.
 
 ## Revisionspfad
 

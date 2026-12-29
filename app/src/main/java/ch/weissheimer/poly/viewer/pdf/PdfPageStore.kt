@@ -7,6 +7,10 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import ch.weissheimer.poly.annotation.EmbeddedMarking
+import ch.weissheimer.poly.export.PdfEmbeddedMarkings
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -41,6 +45,10 @@ class PdfPageStore(
     var pageAspects: List<Float> = emptyList()
         private set
 
+    /** Markings Poly saved into this file earlier; not part of the rendered pages. */
+    var embeddedMarkings: List<EmbeddedMarking> = emptyList()
+        private set
+
     private val cache = object : LruCache<String, Bitmap>(cacheSizeKb()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
     }
@@ -51,10 +59,23 @@ class PdfPageStore(
      */
     suspend fun open(password: String?) = withContext(Dispatchers.IO) {
         val local = localCopy()
-        val decrypted = if (password.isNullOrEmpty()) null else decrypt(local, password)
+        val copy = if (!password.isNullOrEmpty()) {
+            try {
+                renderCopy(local, password)
+            } catch (e: IOException) {
+                throw PdfWrongPasswordException()
+            }
+        } else if (PdfEmbeddedMarkings.mayContain(local)) {
+            // Protected or unreadable for pdfbox: continue with the file as it is.
+            try {
+                renderCopy(local, "")
+            } catch (e: IOException) {
+                null
+            }
+        } else null
         try {
             val descriptor =
-                ParcelFileDescriptor.open(decrypted ?: local, ParcelFileDescriptor.MODE_READ_ONLY)
+                ParcelFileDescriptor.open(copy ?: local, ParcelFileDescriptor.MODE_READ_ONLY)
             fd = descriptor
             val opened = PdfRenderer(descriptor)
             renderer = opened
@@ -69,7 +90,7 @@ class PdfPageStore(
         } finally {
             // The open descriptor keeps the content readable; without a name in
             // the file system the plain text is gone as soon as it is closed.
-            decrypted?.delete()
+            copy?.delete()
         }
     }
 
@@ -119,18 +140,25 @@ class PdfPageStore(
         return target
     }
 
-    /** Checks [password] on every call; the caller must delete the returned file. */
-    private fun decrypt(encrypted: File, password: String): File {
-        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context)
-        val target = File.createTempFile(fileHash, DECRYPTED_SUFFIX, encrypted.parentFile)
+    /**
+     * Copy for rendering without encryption and without Poly's own markings:
+     * the viewer draws those itself, whether or not the platform renderer
+     * supports annotations. Checks [password] on every call; the caller must
+     * delete the returned file.
+     */
+    private fun renderCopy(source: File, password: String): File {
+        PDFBoxResourceLoader.init(context)
+        val target = File.createTempFile(fileHash, DECRYPTED_SUFFIX, source.parentFile)
         try {
-            com.tom_roush.pdfbox.pdmodel.PDDocument.load(encrypted, password).use { document ->
+            PDDocument.load(source, password).use { document ->
+                val markings = PdfEmbeddedMarkings.extract(document)
                 document.isAllSecurityToBeRemoved = true
                 document.save(target)
+                embeddedMarkings = markings
             }
         } catch (e: IOException) { // includes InvalidPasswordException
             target.delete()
-            throw PdfWrongPasswordException()
+            throw e
         }
         return target
     }

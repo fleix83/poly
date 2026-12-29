@@ -47,18 +47,23 @@ class AnnotationSession(
 
     /**
      * Loads annotations once. [text] enables re-anchoring for text highlights;
-     * pass null for purely geometric formats (images).
+     * pass null for purely geometric formats (images). [embedded] are markings
+     * stored in the file itself (PDF).
      */
-    fun load(text: String?) {
+    fun load(text: String?, embedded: List<EmbeddedMarking> = emptyList()) {
         if (loaded) return
         scope.launch {
             val outcome = repository.loadFor(document, text)
+            val imported = repository.importEmbedded(document, embedded, outcome.anchored)
             annotations.clear()
-            annotations.addAll(outcome.anchored)
+            annotations.addAll(outcome.anchored + imported)
             orphanedCount = outcome.orphanedCount
             loaded = true
         }
     }
+
+    /** The current markings were written into the document, now hashing to [fileHash]. */
+    fun onWrittenIntoFile(fileHash: String) = repository.markImported(fileHash)
 
     fun toggleMode() {
         modeActive = !modeActive

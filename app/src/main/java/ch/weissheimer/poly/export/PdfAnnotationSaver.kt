@@ -26,32 +26,13 @@ import java.io.File
 import java.io.OutputStream
 
 /**
- * Maps normalized coordinates of the page as displayed (crop box, rotated,
- * origin top left) to PDF user space (unrotated, origin bottom left).
- */
-class PdfPageGeometry(
-    private val left: Float,
-    private val bottom: Float,
-    private val width: Float,
-    private val height: Float,
-    rotation: Int,
-) {
-    private val rotation = ((rotation % 360) + 360) % 360
-
-    val displayWidth: Float get() = if (rotation == 90 || rotation == 270) height else width
-
-    fun toUserSpace(x: Float, y: Float): Pair<Float, Float> = when (rotation) {
-        90 -> left + y * width to bottom + x * height
-        180 -> left + (1 - x) * width to bottom + y * height
-        270 -> left + (1 - y) * width to bottom + (1 - x) * height
-        else -> left + x * width to bottom + (1 - y) * height
-    }
-}
-
-/**
  * Writes Poly's markings into a copy of the PDF as real annotations, visible
  * in Adobe Reader/Drive: highlighter strokes as Ink, rectangles from earlier
  * app versions as Square. Password protection of the source is kept.
+ *
+ * With replaceEmbedded, markings Poly saved into the source earlier are
+ * replaced by the given ones. Only pass it if those were imported, i.e. are
+ * part of the given list unless the user deleted them.
  */
 object PdfAnnotationSaver {
 
@@ -61,19 +42,18 @@ object PdfAnnotationSaver {
         annotations: List<Annotation>,
         output: OutputStream,
         password: String? = null,
+        replaceEmbedded: Boolean = false,
     ) {
         PDFBoxResourceLoader.init(context.applicationContext)
         val changedPages = mutableSetOf<COSDictionary>()
         PDDocument.load(source, password.orEmpty()).use { document ->
+            if (replaceEmbedded) PdfEmbeddedMarkings.extract(document, changedPages)
             for (annotation in annotations) {
                 val pageIndex = annotation.pageIndex ?: continue
                 if (pageIndex !in 0 until document.numberOfPages) continue
 
                 val page = document.getPage(pageIndex)
-                val box = page.cropBox
-                val geometry = PdfPageGeometry(
-                    box.lowerLeftX, box.lowerLeftY, box.width, box.height, page.rotation,
-                )
+                val geometry = PdfPageGeometry.of(page)
                 val composeColor = annotation.color.color
                 val color = PDColor(
                     floatArrayOf(composeColor.red, composeColor.green, composeColor.blue),
@@ -84,7 +64,7 @@ object PdfAnnotationSaver {
                     AnnotationType.RECT -> square(annotation.points, geometry, color)
                     AnnotationType.TEXT_HIGHLIGHT -> null
                 } ?: continue
-                pdfAnnotation.contents = "Poly Markierung"
+                PdfEmbeddedMarkings.tag(pdfAnnotation)
                 pdfAnnotation.isPrinted = true
                 // A new list instead of add(): it is stored directly in the page, so
                 // writing the page is enough for the incremental save below.
