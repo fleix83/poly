@@ -10,6 +10,7 @@ import android.util.LruCache
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,7 +67,11 @@ class PdfPageStore(
     }
 
     suspend fun renderPage(index: Int, widthPx: Int): Bitmap {
-        val clampedWidth = widthPx.coerceIn(64, MAX_BITMAP_WIDTH)
+        // Cap by pixel count: a canvas refuses bitmaps above ~100 MB, which long
+        // pages would exceed at high zoom.
+        val aspect = pageAspects.getOrElse(index) { 1.414f }
+        val maxWidth = minOf(MAX_BITMAP_WIDTH, sqrt(MAX_BITMAP_PIXELS / aspect).toInt())
+        val clampedWidth = widthPx.coerceAtMost(maxWidth).coerceAtLeast(64)
         val key = "$index@$clampedWidth"
         cache.get(key)?.let { return it }
         return mutex.withLock {
@@ -126,6 +131,7 @@ class PdfPageStore(
 
     private companion object {
         const val MAX_BITMAP_WIDTH = 4096
+        const val MAX_BITMAP_PIXELS = 16_000_000f
 
         fun cacheSizeKb(): Int {
             val maxKb = (Runtime.getRuntime().maxMemory() / 1024).toInt()

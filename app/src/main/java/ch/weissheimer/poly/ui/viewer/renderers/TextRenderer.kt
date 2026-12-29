@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -28,8 +31,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ch.weissheimer.poly.R
@@ -44,6 +50,7 @@ import ch.weissheimer.poly.ui.viewer.RendererLoading
 import ch.weissheimer.poly.ui.viewer.ViewerState
 import ch.weissheimer.poly.ui.viewer.annotationGestures
 import ch.weissheimer.poly.ui.viewer.pinchToZoom
+import kotlin.math.roundToInt
 
 private sealed interface TextLoad {
     data object Loading : TextLoad
@@ -51,6 +58,12 @@ private sealed interface TextLoad {
     data object TooLarge : TextLoad
     data object Failed : TextLoad
 }
+
+/** Text point to keep under the fingers: a character plus the height within its visual line. */
+private class TextAnchorPoint(val lineIndex: Int, val charOffset: Int, val lineFraction: Float)
+
+/** Requested list position; compared by identity so every request is applied. */
+private class ScrollTarget(val lineIndex: Int, val scrollOffset: Int)
 
 /** Maps container positions to global character offsets for visible lines. */
 private class TextLineRegistry(text: String) {
@@ -124,8 +137,65 @@ class TextRenderer(private val fileRepository: FileRepository) : DocumentRendere
 
         val registry = remember(text) { TextLineRegistry(text) }
         var fontScale by rememberSaveable { mutableFloatStateOf(1f) }
-        val fontSize = (15f * fontScale).coerceIn(9f, 44f).sp
         val fontFamily = if (state.monospace) FontFamily.Monospace else FontFamily.Default
+        val baseStyle = LocalTextStyle.current
+        fun textStyle(scale: Float): TextStyle {
+            val fontSize = (15f * scale).coerceIn(9f, 44f).sp
+            return baseStyle.merge(
+                TextStyle(fontSize = fontSize, fontFamily = fontFamily, lineHeight = fontSize * 1.45f)
+            )
+        }
+
+        val listState = rememberLazyListState()
+        val textMeasurer = rememberTextMeasurer(cacheSize = 0)
+        var zoomAnchor by remember { mutableStateOf<TextAnchorPoint?>(null) }
+        var scrollTarget by remember { mutableStateOf<ScrollTarget?>(null) }
+        // Applied together with the recomposition that changes the font size.
+        // Requested straight from the gesture, the list would be laid out once
+        // with the old line heights and end up somewhere else.
+        DisposableEffect(scrollTarget) {
+            scrollTarget?.let { listState.requestScrollToItem(it.lineIndex, it.scrollOffset) }
+            onDispose {}
+        }
+
+        fun anchorAt(position: Offset): TextAnchorPoint? {
+            val info = listState.layoutInfo
+            val y = position.y - info.beforeContentPadding
+            val item = info.visibleItemsInfo.minByOrNull { item ->
+                maxOf(item.offset - y, y - (item.offset + item.size), 0f)
+            } ?: return null
+            val layout = registry.lineLayouts[item.index] ?: return null
+            val localX = position.x - (registry.lineCoords[item.index]?.takeIf { it.isAttached }
+                ?.let { registry.containerCoords?.localPositionOf(it, Offset.Zero)?.x } ?: 0f)
+            val local = Offset(localX, (y - item.offset).coerceIn(0f, item.size.toFloat()))
+            val line = layout.getLineForVerticalPosition(local.y)
+            val top = layout.getLineTop(line)
+            return TextAnchorPoint(
+                lineIndex = item.index,
+                charOffset = layout.getOffsetForPosition(local),
+                lineFraction = (local.y - top) / (layout.getLineBottom(line) - top),
+            )
+        }
+
+        /**
+         * Rescales and scrolls so [anchor] ends up at [position]. The text
+         * reflows, so its line is measured ahead at the new size to know where
+         * the anchored character will be.
+         */
+        fun zoomTo(anchor: TextAnchorPoint, position: Offset, scale: Float) {
+            val previous = registry.lineLayouts[anchor.lineIndex] ?: return
+            fontScale = scale.coerceIn(0.6f, 3f)
+            val layout = textMeasurer.measure(
+                text = registry.lines[anchor.lineIndex].ifEmpty { " " },
+                style = textStyle(fontScale),
+                constraints = Constraints(maxWidth = previous.layoutInput.constraints.maxWidth),
+            )
+            val line = layout.getLineForOffset(anchor.charOffset)
+            val top = layout.getLineTop(line)
+            val y = top + anchor.lineFraction * (layout.getLineBottom(line) - top)
+            val itemTop = position.y - listState.layoutInfo.beforeContentPadding - y
+            scrollTarget = ScrollTarget(anchor.lineIndex, -itemTop.roundToInt())
+        }
 
         // Live selection preview while dragging (global offsets, end exclusive).
         var dragAnchor by remember { mutableStateOf<Int?>(null) }
@@ -135,7 +205,12 @@ class TextRenderer(private val fileRepository: FileRepository) : DocumentRendere
             modifier
                 .fillMaxSize()
                 .onGloballyPositioned { registry.containerCoords = it }
-                .pinchToZoom { zoom -> fontScale = (fontScale * zoom).coerceIn(0.6f, 3f) }
+                .pinchToZoom(
+                    onAnchor = { zoomAnchor = anchorAt(it) },
+                    onTransform = { position, change ->
+                        zoomAnchor?.let { zoomTo(it, position, fontScale * change) }
+                    },
+                )
                 .annotationGestures(
                     enabled = session.modeActive,
                     onTap = { position ->
@@ -170,6 +245,7 @@ class TextRenderer(private val fileRepository: FileRepository) : DocumentRendere
                 .pointerInput(Unit) { detectTapGestures(onTap = { state.onContentTap() }) },
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 20.dp,
@@ -201,9 +277,7 @@ class TextRenderer(private val fileRepository: FileRepository) : DocumentRendere
                     }
                     Text(
                         text = annotated,
-                        fontSize = fontSize,
-                        fontFamily = fontFamily,
-                        lineHeight = fontSize * 1.45f,
+                        style = textStyle(fontScale),
                         color = MaterialTheme.colorScheme.onSurface,
                         onTextLayout = { registry.lineLayouts[index] = it },
                         modifier = Modifier

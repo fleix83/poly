@@ -5,6 +5,7 @@ import android.net.Uri
 import android.text.Spannable
 import android.text.SpannableString
 import android.text.style.BackgroundColorSpan
+import android.view.View
 import android.widget.TextView
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -59,8 +60,16 @@ private sealed interface MarkdownLoad {
     data object Failed : MarkdownLoad
 }
 
+/**
+ * Text point to keep under the fingers: a character plus the height within
+ * its line. [contentTop] is the text's top edge in scroll coordinates.
+ */
+private class MarkdownAnchor(val charOffset: Int, val lineFraction: Float, val contentTop: Float)
+
 /** Marker span type so our highlights can be removed without touching Markwon spans. */
 private class PolyHighlightSpan(color: Int) : BackgroundColorSpan(color)
+
+private fun markdownTextSize(scale: Float) = 16f * scale
 
 class MarkdownRenderer(private val fileRepository: FileRepository) : DocumentRenderer {
 
@@ -117,11 +126,56 @@ class MarkdownRenderer(private val fileRepository: FileRepository) : DocumentRen
                 .takeIf { it >= 0 }
         }
 
+        val scrollState = rememberScrollState()
+        var zoomAnchor by remember { mutableStateOf<MarkdownAnchor?>(null) }
+        // Scroll target beyond the old content height; retried after layout.
+        var pendingScroll by remember { mutableStateOf<Float?>(null) }
+
+        fun anchorAt(position: Offset): MarkdownAnchor? {
+            val container = containerCoords ?: return null
+            val coords = textViewCoords ?: return null
+            val textView = textViewRef ?: return null
+            val layout = textView.layout ?: return null
+            if (!container.isAttached || !coords.isAttached) return null
+            val local = coords.localPositionOf(container, position)
+            val line = layout.getLineForVertical(local.y.toInt())
+            val top = layout.getLineTop(line)
+            return MarkdownAnchor(
+                charOffset = layout.getOffsetForHorizontal(line, local.x),
+                lineFraction = (local.y - top) / (layout.getLineBottom(line) - top).coerceAtLeast(1),
+                contentTop = position.y - local.y + scrollState.value,
+            )
+        }
+
+        /** Rescales the text and scrolls so [anchor] ends up at [position]. */
+        fun zoomTo(anchor: MarkdownAnchor, position: Offset, scale: Float) {
+            val textView = textViewRef ?: return
+            fontScale = scale.coerceIn(0.6f, 3f)
+            // Measure right away: the reflowed position is needed for this frame.
+            textView.textSize = markdownTextSize(fontScale)
+            textView.measure(
+                View.MeasureSpec.makeMeasureSpec(textView.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            val layout = textView.layout ?: return
+            val line = layout.getLineForOffset(anchor.charOffset)
+            val top = layout.getLineTop(line)
+            val y = top + anchor.lineFraction * (layout.getLineBottom(line) - top)
+            val target = (anchor.contentTop + y - position.y).coerceAtLeast(0f)
+            scrollState.dispatchRawDelta(target - scrollState.value)
+            pendingScroll = target
+        }
+
         Box(
             modifier
                 .fillMaxSize()
                 .onGloballyPositioned { containerCoords = it }
-                .pinchToZoom { zoom -> fontScale = (fontScale * zoom).coerceIn(0.6f, 3f) }
+                .pinchToZoom(
+                    onAnchor = { zoomAnchor = anchorAt(it) },
+                    onTransform = { position, change ->
+                        zoomAnchor?.let { zoomTo(it, position, fontScale * change) }
+                    },
+                )
                 .annotationGestures(
                     enabled = session.modeActive,
                     onTap = { position ->
@@ -161,7 +215,7 @@ class MarkdownRenderer(private val fileRepository: FileRepository) : DocumentRen
             Box(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(
                         start = 20.dp,
                         end = 20.dp,
@@ -172,7 +226,13 @@ class MarkdownRenderer(private val fileRepository: FileRepository) : DocumentRen
                 AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onGloballyPositioned { textViewCoords = it },
+                        .onGloballyPositioned { coords ->
+                            textViewCoords = coords
+                            pendingScroll?.let { target ->
+                                pendingScroll = null
+                                scrollState.dispatchRawDelta(target - scrollState.value)
+                            }
+                        },
                     factory = { context ->
                         val markwon = Markwon.builder(context)
                             .usePlugin(TablePlugin.create(context))
@@ -200,7 +260,7 @@ class MarkdownRenderer(private val fileRepository: FileRepository) : DocumentRen
                         val markwon = textView.tag as Markwon
                         textView.setTextColor(textColor)
                         textView.setLinkTextColor(linkColor)
-                        textView.textSize = 16f * fontScale
+                        textView.textSize = markdownTextSize(fontScale)
                         if (textView.getTag(R.id.poly_markdown_source) != markdown) {
                             textView.setTag(R.id.poly_markdown_source, markdown)
                             markwon.setMarkdown(textView, markdown)

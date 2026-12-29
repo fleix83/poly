@@ -5,10 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.net.Uri
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidPath
 import ch.weissheimer.poly.annotation.Annotation
 import ch.weissheimer.poly.annotation.AnnotationType
+import ch.weissheimer.poly.annotation.Marker
+import ch.weissheimer.poly.ui.viewer.markerPath
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -41,7 +44,7 @@ object ImageExporter {
         val canvas = Canvas(bitmap)
         val width = bitmap.width.toFloat()
         val height = bitmap.height.toFloat()
-        val strokeWidth = (width * 0.02f).coerceAtLeast(6f)
+        val bounds = Rect(0f, 0f, width, height)
 
         for (annotation in annotations) {
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -65,17 +68,10 @@ object ImageExporter {
                 }
                 AnnotationType.FREEHAND -> if (annotation.points.size >= 4) {
                     paint.style = Paint.Style.STROKE
-                    paint.strokeWidth = strokeWidth
+                    paint.strokeWidth = width * Marker.STROKE_FRACTION
                     paint.strokeCap = Paint.Cap.ROUND
                     paint.strokeJoin = Paint.Join.ROUND
-                    val path = Path()
-                    path.moveTo(annotation.points[0] * width, annotation.points[1] * height)
-                    var i = 2
-                    while (i + 1 < annotation.points.size) {
-                        path.lineTo(annotation.points[i] * width, annotation.points[i + 1] * height)
-                        i += 2
-                    }
-                    canvas.drawPath(path, paint)
+                    canvas.drawPath(markerPath(annotation.points, bounds).asAndroidPath(), paint)
                 }
                 AnnotationType.TEXT_HIGHLIGHT -> Unit
             }

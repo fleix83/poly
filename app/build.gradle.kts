@@ -68,4 +68,10 @@ dependencies {
     testImplementation(libs.junit)
     // Real XmlPullParser for JVM unit tests of the OOXML converters.
     testImplementation("net.sf.kxml:kxml2:2.3.0")
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

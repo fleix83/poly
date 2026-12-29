@@ -12,24 +12,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import ch.weissheimer.poly.annotation.Annotation
 import ch.weissheimer.poly.annotation.AnnotationTool
 import ch.weissheimer.poly.annotation.AnnotationType
+import ch.weissheimer.poly.annotation.Marker
 import ch.weissheimer.poly.ui.viewer.DocumentRenderer
 import ch.weissheimer.poly.ui.viewer.RendererCapabilities
 import ch.weissheimer.poly.ui.viewer.ViewerState
 import ch.weissheimer.poly.ui.viewer.annotationGestures
+import ch.weissheimer.poly.ui.viewer.drawMarking
 import me.saket.telephoto.zoomable.ZoomableState
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
-import kotlin.math.abs
-import kotlin.math.hypot
 
 class ImageRenderer : DocumentRenderer {
 
@@ -66,8 +61,9 @@ class ImageRenderer : DocumentRenderer {
                     enabled = session.modeActive,
                     onTap = { position ->
                         val normalized = normalize(position) ?: return@annotationGestures
+                        val aspect = imageBounds()?.let { it.height / it.width } ?: 1f
                         session.editTarget = session.annotations.lastOrNull { annotation ->
-                            hitTest(annotation, normalized.first, normalized.second)
+                            Marker.hitTest(annotation, normalized.first, normalized.second, aspect)
                         }
                     },
                     onDragStart = { position ->
@@ -93,13 +89,8 @@ class ImageRenderer : DocumentRenderer {
                             }
                             AnnotationTool.FREEHAND -> {
                                 val points = previewPoints ?: return@annotationGestures
-                                val lastX = points[points.size - 2]
-                                val lastY = points[points.size - 1]
-                                if (abs(normalized.first - lastX) > 0.003f ||
-                                    abs(normalized.second - lastY) > 0.003f
-                                ) {
-                                    previewPoints = points + listOf(normalized.first, normalized.second)
-                                }
+                                previewPoints =
+                                    Marker.extend(points, normalized.first, normalized.second)
                             }
                         }
                     },
@@ -112,7 +103,7 @@ class ImageRenderer : DocumentRenderer {
                                 ) {
                                     session.add(session.newShape(AnnotationType.RECT, points))
                                 }
-                                AnnotationTool.FREEHAND -> if (points.size >= 6) {
+                                AnnotationTool.FREEHAND -> if (points.size >= 4) {
                                     session.add(session.newShape(AnnotationType.FREEHAND, points))
                                 }
                             }
@@ -127,7 +118,6 @@ class ImageRenderer : DocumentRenderer {
                 contentDescription = state.document.displayName,
                 modifier = Modifier.fillMaxSize(),
                 state = imageState,
-                gesturesEnabled = !session.modeActive,
                 onClick = { state.onContentTap() },
             )
             AnnotationOverlay(
@@ -153,103 +143,17 @@ private fun AnnotationOverlay(
         val bounds = zoomableState.transformedContentBounds
         if (bounds.width <= 0f || bounds.height <= 0f) return@Canvas
 
-        fun toCanvas(x: Float, y: Float) =
-            Offset(bounds.left + x * bounds.width, bounds.top + y * bounds.height)
-
-        val strokeWidth = (bounds.width * 0.02f).coerceIn(8f, 96f)
-
         for (annotation in annotations) {
-            val color = annotation.color.color
-            when (annotation.type) {
-                AnnotationType.RECT -> if (annotation.points.size == 4) {
-                    val topLeft = toCanvas(annotation.points[0], annotation.points[1])
-                    val bottomRight = toCanvas(annotation.points[2], annotation.points[3])
-                    drawRect(
-                        color = color.copy(alpha = 0.35f),
-                        topLeft = topLeft,
-                        size = Size(bottomRight.x - topLeft.x, bottomRight.y - topLeft.y),
-                    )
-                }
-                AnnotationType.FREEHAND -> drawFreehand(
-                    annotation.points, color.copy(alpha = 0.45f), strokeWidth, ::toCanvas,
-                )
-                AnnotationType.TEXT_HIGHLIGHT -> Unit
-            }
+            drawMarking(
+                annotation.type, annotation.points, annotation.color.color.copy(alpha = 0.45f), bounds,
+            )
         }
-
         previewPoints?.let { points ->
-            when (previewTool) {
-                AnnotationTool.RECT -> if (points.size == 4) {
-                    val topLeft = toCanvas(points[0], points[1])
-                    val bottomRight = toCanvas(points[2], points[3])
-                    drawRect(
-                        color = previewColor.copy(alpha = 0.45f),
-                        topLeft = topLeft,
-                        size = Size(bottomRight.x - topLeft.x, bottomRight.y - topLeft.y),
-                    )
-                }
-                AnnotationTool.FREEHAND -> drawFreehand(
-                    points, previewColor.copy(alpha = 0.55f), strokeWidth, ::toCanvas,
-                )
+            val type = when (previewTool) {
+                AnnotationTool.RECT -> AnnotationType.RECT
+                AnnotationTool.FREEHAND -> AnnotationType.FREEHAND
             }
+            drawMarking(type, points, previewColor.copy(alpha = 0.55f), bounds)
         }
     }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFreehand(
-    points: List<Float>,
-    color: androidx.compose.ui.graphics.Color,
-    strokeWidth: Float,
-    toCanvas: (Float, Float) -> Offset,
-) {
-    if (points.size < 4) return
-    val path = Path()
-    val first = toCanvas(points[0], points[1])
-    path.moveTo(first.x, first.y)
-    for (i in 2 until points.size step 2) {
-        val point = toCanvas(points[i], points[i + 1])
-        path.lineTo(point.x, point.y)
-    }
-    drawPath(
-        path = path,
-        color = color,
-        style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-}
-
-/** Hit test in normalized coordinates. */
-private fun hitTest(annotation: Annotation, x: Float, y: Float): Boolean = when (annotation.type) {
-    AnnotationType.RECT -> annotation.points.size == 4 &&
-        x >= annotation.points[0] - 0.01f && x <= annotation.points[2] + 0.01f &&
-        y >= annotation.points[1] - 0.01f && y <= annotation.points[3] + 0.01f
-
-    AnnotationType.FREEHAND -> {
-        val points = annotation.points
-        var hit = false
-        var i = 0
-        while (i + 3 < points.size) {
-            if (distanceToSegment(x, y, points[i], points[i + 1], points[i + 2], points[i + 3]) < 0.025f) {
-                hit = true
-                break
-            }
-            i += 2
-        }
-        hit
-    }
-
-    AnnotationType.TEXT_HIGHLIGHT -> false
-}
-
-private fun distanceToSegment(
-    px: Float, py: Float,
-    x1: Float, y1: Float,
-    x2: Float, y2: Float,
-): Float {
-    val dx = x2 - x1
-    val dy = y2 - y1
-    val lengthSquared = dx * dx + dy * dy
-    val t = if (lengthSquared == 0f) 0f else {
-        (((px - x1) * dx + (py - y1) * dy) / lengthSquared).coerceIn(0f, 1f)
-    }
-    return hypot(px - (x1 + t * dx), py - (y1 + t * dy))
 }

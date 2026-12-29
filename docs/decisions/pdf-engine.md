@@ -33,6 +33,14 @@ Framework-`android.graphics.pdf.PdfRenderer` oder Pdfium-Wrapper für Anzeige
   Schreiben von Annotationen nötig): Mit Passwort entschlüsselte temporäre
   Kopie → Framework-Renderer.
 
+## Nachtrag 2026-12-29: Leuchtstift statt Rechteck
+
+Markierungen in PDFs sind jetzt Freihand-Striche in Zeilenhöhe (Multiply, Text
+bleibt schwarz) und werden als Ink-Annotation mit eigener Appearance
+gespeichert. Alte Rechtecke werden weiter angezeigt und als Square gespeichert.
+Der Framework-`PdfRenderer` zeichnet Annotationen nicht (geprüft auf API 34):
+In der gespeicherten Datei sind sie in anderen Viewern sichtbar, in Poly nicht.
+
 ## Revisionspfad
 
 Wenn echte Text-Highlights in PDFs auf breiter Gerätebasis Pflicht werden:

@@ -9,7 +9,7 @@ Dateiformate – offline, ohne Konto, ohne Tracking. Siehe [PRD.md](PRD.md) und
 | Format | Anzeige | Markieren | Speichern |
 |---|---|---|---|
 | txt / md | nativ (Compose / Markwon) | Text-Highlights | Sidecar (Room) + PDF-Export |
-| pdf | Framework-PdfRenderer | Bereich (Rechteck) | echte Square-Annotationen (pdfbox) |
+| pdf | Framework-PdfRenderer | Leuchtstift (Freihand) | echte Ink-Annotationen (pdfbox) |
 | docx / xlsx | eigener OOXML-Parser → HTML → WebView | Text-Highlights (CSS Custom Highlight API) | Sidecar + PDF-Export |
 | html | WebView (Netz blockiert) | Text-Highlights | Sidecar + PDF-Export |
 | jpg / png / gif | Coil + telephoto (Zoom/Subsampling) | Rechteck + Freihand | geflattetes PNG/JPG |
@@ -23,6 +23,7 @@ Kontext bei geänderten Dateien.
 ```
 JAVA_HOME=<JDK 17+> ./gradlew assembleDebug      # Debug-APK
 ./gradlew testDebugUnitTest                      # Unit-Tests
+ANDROID_SERIAL=<Gerät> ./gradlew connectedDebugAndroidTest   # Gesten-/Export-Tests
 ./gradlew assembleRelease                        # R8-Release (unsigniert)
 ```
 
@@ -49,4 +50,4 @@ Entscheidungsdokumente: [docs/decisions/](docs/decisions/)
 
 Phasen 1–8 des Implementierungsplans umgesetzt; Build und Unit-Tests grün.
 Noch offen (benötigt Gerät/Emulator): manuelle Smoke-Tests je Format,
-Instrumented Tests, Baseline Profile, Startup-Messung.
+Baseline Profile, Startup-Messung.

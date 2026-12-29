@@ -63,8 +63,13 @@ fun Modifier.annotationGestures(
                         dragging = true
                         onDragStart(startPosition)
                     }
-                    if (dragging) onDrag(position)
-                    change.consume()
+                    // Below the slop the move stays unconsumed: a second finger
+                    // may still turn this into a pinch, and gesture detectors
+                    // give up on a gesture once they see consumed moves.
+                    if (dragging) {
+                        onDrag(position)
+                        change.consume()
+                    }
                 }
             }
         }

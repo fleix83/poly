@@ -28,39 +28,42 @@ private const val MAX_ANNOTATABLE_TEXT = 2_000_000
 /**
  * JS → Kotlin bridge, exposed as `Poly`. Callbacks are marshalled to the
  * main thread (WebView invokes them on its JavaBridge thread).
+ *
+ * The callbacks must not share a name with the @JavascriptInterface methods:
+ * inside the class the method would win and call itself forever.
  */
 class PolyJsBridge(
-    private val onContentTap: () -> Unit,
-    private val onLoadMoreRows: () -> Unit = {},
-    private val onDocumentText: (String) -> Unit = {},
-    private val onHighlightCreated: (Int, Int) -> Unit = { _, _ -> },
-    private val onHighlightTapped: (String) -> Unit = {},
+    private val contentTapped: () -> Unit,
+    private val moreRowsRequested: () -> Unit = {},
+    private val documentTextReady: (String) -> Unit = {},
+    private val highlightCreated: (Int, Int) -> Unit = { _, _ -> },
+    private val highlightTapped: (String) -> Unit = {},
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @JavascriptInterface
     fun onTap() {
-        mainHandler.post { onContentTap() }
+        mainHandler.post { contentTapped() }
     }
 
     @JavascriptInterface
     fun onLoadMoreRows() {
-        mainHandler.post { onLoadMoreRows() }
+        mainHandler.post { moreRowsRequested() }
     }
 
     @JavascriptInterface
     fun onDocumentText(text: String) {
-        mainHandler.post { onDocumentText(text) }
+        mainHandler.post { documentTextReady(text) }
     }
 
     @JavascriptInterface
     fun onHighlightCreated(start: Int, end: Int) {
-        mainHandler.post { onHighlightCreated(start, end) }
+        mainHandler.post { highlightCreated(start, end) }
     }
 
     @JavascriptInterface
     fun onHighlightTapped(id: String) {
-        mainHandler.post { onHighlightTapped(id) }
+        mainHandler.post { highlightTapped(id) }
     }
 }
 
@@ -103,15 +106,15 @@ fun RestrictedWebView(
 
     val bridge = remember(session) {
         PolyJsBridge(
-            onContentTap = onContentTap,
-            onLoadMoreRows = onLoadMoreRows,
-            onDocumentText = { text ->
+            contentTapped = onContentTap,
+            moreRowsRequested = onLoadMoreRows,
+            documentTextReady = { text ->
                 if (text.length <= MAX_ANNOTATABLE_TEXT) {
                     documentText.value = text
                     session?.load(text)
                 }
             },
-            onHighlightCreated = { start, end ->
+            highlightCreated = { start, end ->
                 val text = documentText.value ?: return@PolyJsBridge
                 if (session != null && end <= text.length && start < end) {
                     session.add(
@@ -119,7 +122,7 @@ fun RestrictedWebView(
                     )
                 }
             },
-            onHighlightTapped = { id ->
+            highlightTapped = { id ->
                 if (session != null) {
                     session.editTarget = session.annotations.firstOrNull { it.id == id }
                 }
