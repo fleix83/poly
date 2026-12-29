@@ -46,6 +46,9 @@ class ViewerState(
      */
     var topContentInset by mutableStateOf(0.dp)
 
+    /** Password the PDF was opened with; saving needs it to keep the protection. */
+    var pdfPassword: String? = null
+
     /**
      * Set by WebView renderers: returns the current page HTML with highlights
      * baked in as inline spans, for the PDF export.

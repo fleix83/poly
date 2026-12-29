@@ -38,6 +38,11 @@ android {
     }
 }
 
+// Exported schemas are committed: they are the basis for writing migrations.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)

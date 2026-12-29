@@ -86,7 +86,6 @@ import ch.weissheimer.poly.core.DocumentFormat
 import ch.weissheimer.poly.data.DocumentInfo
 import ch.weissheimer.poly.export.ExportPayload
 import ch.weissheimer.poly.export.Exporter
-import ch.weissheimer.poly.export.PdfAnnotationSaver
 import ch.weissheimer.poly.ui.viewer.renderers.HtmlRenderer
 import ch.weissheimer.poly.ui.viewer.renderers.ImageRenderer
 import ch.weissheimer.poly.ui.viewer.renderers.MarkdownRenderer
@@ -243,12 +242,7 @@ private fun DocumentViewer(
         scope.launch {
             exporting = true
             try {
-                withContext(Dispatchers.IO) {
-                    val source = Exporter.pdfSource(context, document)
-                    context.contentResolver.openOutputStream(document.uri, "wt")?.use { out ->
-                        PdfAnnotationSaver.save(context, source, session.annotations.toList(), out)
-                    } ?: throw IllegalStateException("no write stream")
-                }
+                Exporter.overwritePdf(context, viewerState)
                 snackbarHostState.showSnackbar(exportDoneMessage)
             } catch (e: Exception) {
                 snackbarHostState.showSnackbar(exportFailedMessage)

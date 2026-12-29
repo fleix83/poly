@@ -51,18 +51,25 @@ class PdfPageStore(
      */
     suspend fun open(password: String?) = withContext(Dispatchers.IO) {
         val local = localCopy()
-        val source = if (password.isNullOrEmpty()) local else decrypt(local, password)
+        val decrypted = if (password.isNullOrEmpty()) null else decrypt(local, password)
         try {
-            val descriptor = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
-            val opened = PdfRenderer(descriptor)
+            val descriptor =
+                ParcelFileDescriptor.open(decrypted ?: local, ParcelFileDescriptor.MODE_READ_ONLY)
             fd = descriptor
+            val opened = PdfRenderer(descriptor)
             renderer = opened
             pageCount = opened.pageCount
             pageAspects = (0 until pageCount).map { index ->
                 opened.openPage(index).use { page -> page.height.toFloat() / page.width }
             }
         } catch (e: SecurityException) {
+            runCatching { fd?.close() }
+            fd = null
             throw PdfPasswordRequiredException()
+        } finally {
+            // The open descriptor keeps the content readable; without a name in
+            // the file system the plain text is gone as soon as it is closed.
+            decrypted?.delete()
         }
     }
 
@@ -112,28 +119,30 @@ class PdfPageStore(
         return target
     }
 
+    /** Checks [password] on every call; the caller must delete the returned file. */
     private fun decrypt(encrypted: File, password: String): File {
         com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context)
-        val target = File(encrypted.parentFile, "$fileHash-dec.pdf")
-        if (target.length() > 0) return target
+        val target = File.createTempFile(fileHash, DECRYPTED_SUFFIX, encrypted.parentFile)
         try {
             com.tom_roush.pdfbox.pdmodel.PDDocument.load(encrypted, password).use { document ->
                 document.isAllSecurityToBeRemoved = true
                 document.save(target)
             }
-        } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
-            throw PdfWrongPasswordException()
-        } catch (e: IOException) {
+        } catch (e: IOException) { // includes InvalidPasswordException
+            target.delete()
             throw PdfWrongPasswordException()
         }
         return target
     }
 
-    private companion object {
-        const val MAX_BITMAP_WIDTH = 4096
-        const val MAX_BITMAP_PIXELS = 16_000_000f
+    companion object {
+        /** Decrypted temp copies, also those left behind by earlier versions. */
+        const val DECRYPTED_SUFFIX = "-dec.pdf"
 
-        fun cacheSizeKb(): Int {
+        private const val MAX_BITMAP_WIDTH = 4096
+        private const val MAX_BITMAP_PIXELS = 16_000_000f
+
+        private fun cacheSizeKb(): Int {
             val maxKb = (Runtime.getRuntime().maxMemory() / 1024).toInt()
             return maxKb / 4
         }

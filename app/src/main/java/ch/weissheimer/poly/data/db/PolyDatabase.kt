@@ -6,7 +6,7 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [RecentFileEntity::class, AnnotationEntity::class],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class PolyDatabase : RoomDatabase() {
     abstract fun recentFileDao(): RecentFileDao

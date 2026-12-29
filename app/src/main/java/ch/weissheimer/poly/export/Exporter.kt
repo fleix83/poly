@@ -51,7 +51,9 @@ object Exporter {
                     val source = pdfSource(context, document)
                     withContext(Dispatchers.IO) {
                         target.outputStream().use { out ->
-                            PdfAnnotationSaver.save(context, source, annotations, out)
+                            PdfAnnotationSaver.save(
+                                context, source, annotations, out, state.pdfPassword,
+                            )
                         }
                     }
                     ExportPayload(target, "application/pdf", "$baseName-markiert.pdf")
@@ -120,10 +122,26 @@ object Exporter {
         }
     }
 
-    /** Local PDF source; prefers the decrypted copy when one exists. */
-    fun pdfSource(context: Context, document: DocumentInfo): File {
-        val decrypted = File(context.cacheDir, "pdf/${document.sha256}-dec.pdf")
-        if (decrypted.length() > 0) return decrypted
+    /** Writes the markings into the original PDF; the original survives a failure. */
+    suspend fun overwritePdf(context: Context, state: ViewerState) = withContext(Dispatchers.IO) {
+        val document = state.document
+        val annotations = withContext(Dispatchers.Main) { state.annotations.annotations.toList() }
+        val source = pdfSource(context, document)
+        val prepared = File.createTempFile("overwrite", ".pdf", context.cacheDir)
+        try {
+            prepared.outputStream().use { out ->
+                PdfAnnotationSaver.save(context, source, annotations, out, state.pdfPassword)
+            }
+            overwriteSafely(prepared, backup = source) {
+                context.contentResolver.openOutputStream(document.uri, "wt")
+            }
+        } finally {
+            prepared.delete()
+        }
+    }
+
+    /** Local, unmodified copy of the PDF (still encrypted if the original is). */
+    private fun pdfSource(context: Context, document: DocumentInfo): File {
         val cached = File(context.cacheDir, "pdf/${document.sha256}.pdf")
         if (cached.length() > 0) return cached
         return LocalFileCache.localCopy(context, document.uri, document.sha256, "pdf")

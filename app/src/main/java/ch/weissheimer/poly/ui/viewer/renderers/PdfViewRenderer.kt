@@ -97,6 +97,7 @@ class PdfViewRenderer : DocumentRenderer {
             value = PdfLoad.Loading
             value = try {
                 store.open(password)
+                state.pdfPassword = password
                 PdfLoad.Ready(store)
             } catch (e: PdfPasswordRequiredException) {
                 PdfLoad.NeedsPassword(wrongAttempt = false)

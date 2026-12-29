@@ -29,9 +29,19 @@ object ImageExporter {
         output: OutputStream,
         asPng: Boolean,
     ): Unit = withContext(Dispatchers.IO) {
-        val source = context.contentResolver.openInputStream(uri)?.use { stream ->
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream)
         } ?: throw IllegalArgumentException("Cannot decode $uri")
+
+        // Markings are relative to the image as displayed, i.e. upright.
+        val orientation = if (asPng) null else {
+            context.contentResolver.openInputStream(uri)?.use(::exifOrientationMatrix)
+        }
+        val source = if (orientation == null) decoded else {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, orientation, true).also {
+                if (it != decoded) decoded.recycle()
+            }
+        }
 
         val bitmap = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
             source

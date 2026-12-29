@@ -167,6 +167,30 @@ class ViewerGestureTest {
         screenshot("image_marker")
     }
 
+    /** Markings and export both rely on the photo being displayed upright. */
+    @Test
+    fun rotatedPhotoIsDisplayedUpright() {
+        val file = testFile("rotated.jpg")
+        val pixels = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(pixels).apply {
+            drawColor(android.graphics.Color.WHITE)
+            drawCircle(300f, 50f, 15f, android.graphics.Paint().apply { color = android.graphics.Color.RED })
+        }
+        file.outputStream().use { pixels.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        android.media.ExifInterface(file.path).apply {
+            setAttribute(android.media.ExifInterface.TAG_ORIENTATION, "6")
+            saveAttributes()
+        }
+        show(ImageRenderer(), viewerState(file, DocumentFormat.JPEG))
+        // Upright the photo is 200x400 with the dot at (150, 300).
+        waitForRed()
+        val screen = screenshot()
+        val dot = screen.findRed()!!.center
+        val scale = minOf(screen.width / 200f, screen.height / 400f)
+        val expected = Offset(screen.width / 2f + 50 * scale, screen.height / 2f + 100 * scale)
+        assertNear(expected, dot, 12f)
+    }
+
     private val paragraphs = (1..60).joinToString("\n\n") { index ->
         val word = if (index == 9) "ZIELWORT" else "irgendwas"
         "Absatz $index mit etwas mehr Text, damit die Zeilen beim Vergrössern umbrechen $word und weiter."

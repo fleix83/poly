@@ -6,6 +6,8 @@ import ch.weissheimer.poly.annotation.AnnotationType
 import ch.weissheimer.poly.annotation.Marker
 import ch.weissheimer.poly.annotation.PDF_MARKER_ALPHA
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.PDResources
@@ -49,7 +51,7 @@ class PdfPageGeometry(
 /**
  * Writes Poly's markings into a copy of the PDF as real annotations, visible
  * in Adobe Reader/Drive: highlighter strokes as Ink, rectangles from earlier
- * app versions as Square.
+ * app versions as Square. Password protection of the source is kept.
  */
 object PdfAnnotationSaver {
 
@@ -58,9 +60,11 @@ object PdfAnnotationSaver {
         source: File,
         annotations: List<Annotation>,
         output: OutputStream,
+        password: String? = null,
     ) {
         PDFBoxResourceLoader.init(context.applicationContext)
-        PDDocument.load(source).use { document ->
+        val changedPages = mutableSetOf<COSDictionary>()
+        PDDocument.load(source, password.orEmpty()).use { document ->
             for (annotation in annotations) {
                 val pageIndex = annotation.pageIndex ?: continue
                 if (pageIndex !in 0 until document.numberOfPages) continue
@@ -82,9 +86,18 @@ object PdfAnnotationSaver {
                 } ?: continue
                 pdfAnnotation.contents = "Poly Markierung"
                 pdfAnnotation.isPrinted = true
-                page.annotations.add(pdfAnnotation)
+                // A new list instead of add(): it is stored directly in the page, so
+                // writing the page is enough for the incremental save below.
+                page.annotations = page.annotations.toList() + pdfAnnotation
+                changedPages.add(page.cosObject)
             }
-            document.save(output)
+            if (document.isEncrypted) {
+                // Appending keeps the file's own encryption: same password, same
+                // permissions. A full save would need the owner password.
+                document.saveIncremental(output, changedPages)
+            } else {
+                document.save(output)
+            }
         }
     }
 
@@ -161,7 +174,7 @@ object PdfAnnotationSaver {
         }
 
         return PDAnnotationMarkup().apply {
-            cosObject.setName(com.tom_roush.pdfbox.cos.COSName.SUBTYPE, PDAnnotationMarkup.SUB_TYPE_INK)
+            cosObject.setName(COSName.SUBTYPE, PDAnnotationMarkup.SUB_TYPE_INK)
             rectangle = bounds
             this.color = color
             constantOpacity = PDF_MARKER_ALPHA
